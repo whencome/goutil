@@ -366,7 +366,7 @@ func SplitTimeRange(beginTime, endTime int64, f func(startTime, endTime time.Tim
 	return ranges
 }
 
-// GetInterval 计算两个时间间隔
+// GetInterval 计算 [startTime, endTime) 的秒数，排除周末时按 GetLocation() 判断周六、周日。
 func GetInterval(startTime, endTime int64, includeWeekend bool) int64 {
 	if endTime <= startTime {
 		return 0
@@ -374,63 +374,34 @@ func GetInterval(startTime, endTime int64, includeWeekend bool) int64 {
 	if includeWeekend {
 		return endTime - startTime
 	}
-	// 计算不包含周末的时间
-	interval := endTime - startTime
-	aWeekTime := int64(86400 * 7)
-	weeks := interval / aWeekTime
-	if weeks > 0 {
-		interval -= weeks * 86400 * 2
-	}
-	leftStartTime := startTime + weeks*aWeekTime
-	// 将除去整周时间后的时间单独计算
-	startWeekday := WeekdayFromUnixTime(leftStartTime)
-	endWeekday := WeekdayFromUnixTime(endTime)
-	if startWeekday > time.Sunday && endWeekday < time.Saturday {
-		return interval
-	}
-	// 剩余的时间是在一周之内，且小于一周
-	// 如果开始日期工作日与结束日期工作日在同一天，则只需判断是否是在周末
-	if startWeekday == endWeekday {
-		if startWeekday == time.Sunday || startWeekday == time.Saturday {
-			// 两个时间在周末
-			interval -= endTime - leftStartTime
-		}
-		// 表示时间在工作日
-		return interval
-	}
 
-	// 只需要处理周末即可
-	if startWeekday < endWeekday {
-		if startWeekday == time.Sunday {
-			interval -= FirstDayTime(leftStartTime)
-		}
-		if endWeekday == time.Saturday {
-			interval -= LastDayTime(endTime)
-		}
-		return interval
-	}
-
-	// 有可能跨越了一个周末
-	if startWeekday > endWeekday {
-		// startWeekday不可能是星期天（0）
-		if startWeekday < time.Saturday {
-			// 跨越一个完整的周末
-			if endWeekday > time.Sunday {
-				interval -= 86400 * 2
-			} else {
-				// endWeekday == time.Sunday
-				interval -= 86400 + LastDayTime(endTime)
+	const secondsPerDay = 24 * 60 * 60
+	loc := GetLocation()
+	var interval int64
+	for startTime < endTime {
+		start := time.Unix(startTime, 0).In(loc)
+		// 只在时区偏移不变的区间内按整周计算，避免跨夏令时切换时错过零点。
+		segmentEnd := endTime
+		if _, change := start.ZoneBounds(); !change.IsZero() {
+			if !change.After(start) {
+				// 闰年末 POSIX 时区规则可能返回已过的年界，最多推进到下一个 UTC 零点再查。
+				change = start.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
 			}
-			return interval
+			segmentEnd = min(segmentEnd, change.Unix())
 		}
-		// startWeekday = 6 (星期六)
-		if endWeekday > time.Sunday {
-			interval -= 86400 + FirstDayTime(leftStartTime)
-		} else {
-			// endWeekday == time.Sunday
-			interval -= FirstDayTime(leftStartTime) + LastDayTime(endTime)
+		if weeks := (segmentEnd - startTime) / (7 * secondsPerDay); weeks > 0 {
+			interval += weeks * 5 * secondsPerDay
+			startTime += weeks * 7 * secondsPerDay
+			continue
 		}
-		return interval
+
+		// 不足一周的部分按自然日切分，只累加工作日内实际经过的秒数。
+		elapsedToday := int64(start.Hour()*3600 + start.Minute()*60 + start.Second())
+		seconds := min(segmentEnd-startTime, secondsPerDay-elapsedToday)
+		if wd := start.Weekday(); wd != time.Saturday && wd != time.Sunday {
+			interval += seconds
+		}
+		startTime += seconds
 	}
 	return interval
 }
