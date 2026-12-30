@@ -382,7 +382,11 @@ func GetInterval(startTime, endTime int64, includeWeekend bool) int64 {
 		start := time.Unix(startTime, 0).In(loc)
 		// 只在时区偏移不变的区间内按整周计算，避免跨夏令时切换时错过零点。
 		segmentEnd := endTime
-		if _, change := start.ZoneBounds(); !change.IsZero() && change.Unix() > startTime {
+		if _, change := start.ZoneBounds(); !change.IsZero() {
+			if !change.After(start) {
+				// 闰年末 POSIX 时区规则可能返回已过的年界，最多推进到下一个 UTC 零点再查。
+				change = start.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+			}
 			segmentEnd = min(segmentEnd, change.Unix())
 		}
 		if weeks := (segmentEnd - startTime) / (7 * secondsPerDay); weeks > 0 {

@@ -1,6 +1,10 @@
 package timeutil
 
-import "testing"
+import (
+	"testing"
+	"time"
+	_ "time/tzdata"
+)
 
 func TestGetInterval(t *testing.T) {
 	const hour = 3600
@@ -38,4 +42,26 @@ func TestGetInterval(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("leapYearEndPacific", func(t *testing.T) {
+		loc, err := time.LoadLocation("America/Los_Angeles")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 使用回退到美西本地时区时的缓存值，不修改系统时区。
+		original := GetLocation()
+		t.Cleanup(func() { locationVal = original })
+		locationVal = loc
+
+		start := time.Date(2040, time.December, 31, 0, 0, 0, 0, loc)
+		end := time.Date(2041, time.March, 11, 1, 0, 0, 0, loc)
+		_, change := start.ZoneBounds()
+		got := GetInterval(start.Unix(), end.Unix(), false)
+		t.Logf("start=%v, ZoneBounds end=%v, end=%v, interval=%d", start, change.UTC(), end, got)
+		// 夏令时跳过的是周日的一小时，工作日共 50 天加最后一个周一的 1 小时。
+		const want = 4_323_600
+		if got != want {
+			t.Errorf("GetInterval(%v, %v, false) = %d, want %d", start, end, got, want)
+		}
+	})
 }
